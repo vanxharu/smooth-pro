@@ -116,7 +116,7 @@ pub fn claude_hint(st: &State) -> Option<&'static str> {
     match st.claude {
         Claude::Waiting(_) if st.claude_check == Check::Busy => Some(tr("Refreshing…")),
         Claude::Waiting(gap) if st.claude_check == Check::Same => Some(match gap {
-            Gap::Missing => tr("No limits found. Needs a Pro, Max or Ultra plan"),
+            Gap::Missing => tr("No numbers yet. Open claude in a terminal, type /usage"),
             Gap::Old => tr("The last numbers are too old. Run /usage again"),
             Gap::OtherAccount => tr("Numbers from another account. Run /usage again"),
         }),
