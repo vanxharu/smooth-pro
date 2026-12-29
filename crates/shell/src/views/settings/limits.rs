@@ -1,7 +1,7 @@
 //! Appearance and sources for the AI limits tile.
 use super::*;
 use crate::install::Claude;
-use crate::views::ai::{avatar, blocks, meter, source_error};
+use crate::views::ai::{avatar, blocks, claude_hint, meter, source_error};
 use crate::views::bar::{limit, load_color, percent, utc};
 use smooth_core::date::span;
 use smooth_core::i18n::plural;
@@ -138,14 +138,17 @@ fn claude(l: &mut List) {
     let (sub, label, action) = match &st.claude {
         Claude::Disconnected => (tr("Read local limits from the status line and /usage").to_owned(), tr("Connect"), Act::ClaudeSetup),
         Claude::Repair => (tr("Check the Claude Code status line connection").to_owned(), tr("Reconnect"), Act::ClaudeSetup),
-        Claude::Waiting => (tr("Run /usage in Claude Code, then refresh").to_owned(), tr("Refresh"), Act::RefreshClaude),
+        Claude::Waiting(_) => (claude_hint(st).unwrap_or_default().to_owned(), tr("Refresh"), Act::RefreshClaude),
         Claude::StatusLine(p) | Claude::Cached(p) => {
             let source = if matches!(st.claude, Claude::Cached(_)) { "/usage" } else { tr("Status line") };
             let age = utc(st) - p.seen;
             let when = if age < 60 { tr("Just updated").to_string() } else { tr("Updated {} ago").replace("{}", &span(age)) };
+            let source = if st.claude_check == Check::Same { tr("Nothing newer") } else { source };
             (format!("{source} · {when}"), tr("Refresh"), Act::RefreshClaude)
         }
     };
+    let busy = st.claude_check == Check::Busy;
+    let (label, action) = if busy { (tr("Refreshing…"), Act::None) } else { (label, action) };
     let width = l.ui.p.measure(label, 13.0, 600) + 32.0;
     let windows = st.claude.plan().map_or(&[][..], |p| p.windows.as_slice());
     let meter_width = if l.a.w >= width + 430.0 { 104.0 } else { 0.0 };

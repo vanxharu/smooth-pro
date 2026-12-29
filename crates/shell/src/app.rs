@@ -1158,7 +1158,17 @@ impl App {
                 self.limits();
             }
             Msg::Claude(request, reading) => {
-                if request == self.claude_request && st.claude != reading {
+                if request != self.claude_request {
+                    return;
+                }
+                let changed = st.claude != reading;
+                if st.claude_check == Check::Busy {
+                    st.claude_check = if changed && reading.plan().is_some() { Check::Idle } else { Check::Same };
+                    self.dirty |= topic::LIMITS;
+                } else if changed {
+                    st.claude_check = Check::Idle;
+                }
+                if changed {
                     st.claude = reading;
                     self.dirty |= topic::LIMITS;
                     self.limits();
@@ -2156,6 +2166,17 @@ impl App {
             }
         }
     }
+    /// Reading the files takes no time, so wait long enough for the button to show that it was pressed.
+    pub fn refresh_claude(&mut self) {
+        if self.st.claude_check != Check::Busy && !self.game {
+            self.st.claude_check = Check::Busy;
+            // A reading already on its way does not answer this press.
+            self.claude_request = self.claude_request.wrapping_add(1);
+            self.later(Tick::Claude, 500);
+            self.dirty |= topic::LIMITS;
+        }
+    }
+
     pub fn refresh_antigravity(&mut self, manual: bool) {
         if self.st.cfg.ai.antigravity && !self.game && self.st.antigravity.refresh(&self.link, manual) {
             self.dirty |= topic::LIMITS;

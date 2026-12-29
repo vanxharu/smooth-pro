@@ -209,7 +209,8 @@ The pictures of people in notifications come from the list of notifications Wind
 
 For **Claude Code**, choose *Settings → AI limits → Claude Code → Connect*. The status line can supply the five-hour
 and seven-day limits after your first response. To check sooner, run `/usage` inside Claude Code in a terminal, then
-choose *Refresh* in Smooth Pro. This rereads local data. Claude Code needs to report percentages for your plan.
+choose *Refresh* in Smooth Pro. This rereads local data. Claude Code needs to report percentages for your plan. The Code tab of the Claude desktop
+app does not run the status line, so there `/usage` in a terminal is the only source.
 If Smooth Pro moved, choose *Reconnect* to update the command. An existing custom status line still receives its
 original input. [Claude Code status line](https://code.claude.com/docs/en/statusline)
 

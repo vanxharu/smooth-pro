@@ -473,9 +473,9 @@ impl App {
                 }
                 self.after(Tick::Claude, 0);
             }
-            Act::RefreshClaude => self.after(Tick::Claude, 0),
+            Act::RefreshClaude => self.refresh_claude(),
             Act::RefreshAi => {
-                self.after(Tick::Claude, 0);
+                self.refresh_claude();
                 self.refresh_antigravity(true);
             }
             Act::RefreshAntigravity => self.refresh_antigravity(true),
