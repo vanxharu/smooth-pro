@@ -2,13 +2,13 @@
 use super::bar::{load_color, load_track, percent, utc};
 use crate::antigravity::Error;
 use crate::install::Claude;
-use crate::state::{Act, IconRef, Page, State, What};
+use crate::state::{Act, Check, IconRef, Page, State, What};
 use crate::ui::{g, letter, Kind, Ui};
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::{AvatarShape, Count, LimitLayout, OpenAiStyle, Seat};
 use smooth_core::date::{span, DAY};
 use smooth_core::i18n::{plural, tr};
-use smooth_core::usage::{seats, Brand, Plan, Window};
+use smooth_core::usage::{seats, Brand, Gap, Plan, Window};
 use smooth_core::{rect, Rect};
 
 const GAP: f32 = 9.0;
@@ -112,9 +112,15 @@ fn content_height(st: &State) -> f32 {
     (h - GAP).max(0.0)
 }
 
-fn claude_hint(st: &State) -> Option<&'static str> {
+pub fn claude_hint(st: &State) -> Option<&'static str> {
     match st.claude {
-        Claude::Waiting => Some(tr("Run /usage in Claude Code, then refresh")),
+        Claude::Waiting(_) if st.claude_check == Check::Busy => Some(tr("Refreshing…")),
+        Claude::Waiting(gap) if st.claude_check == Check::Same => Some(match gap {
+            Gap::Missing => tr("No limits found. Needs a Pro, Max or Ultra plan"),
+            Gap::Old => tr("The last numbers are too old. Run /usage again"),
+            Gap::OtherAccount => tr("Numbers from another account. Run /usage again"),
+        }),
+        Claude::Waiting(_) => Some(tr("Run /usage in Claude Code, then refresh")),
         Claude::Repair => Some(tr("Reconnect Claude Code in AI limits settings")),
         _ => None,
     }
@@ -135,7 +141,7 @@ pub fn panel(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai))).tip = Some(tr("AI limits").into());
     if st.cfg.ai.antigravity || st.claude.linked() {
         let refresh = head.cut_right(34.0).offset(0.0, -4.0);
-        if source.busy {
+        if source.busy || st.claude_check == Check::Busy {
             ui.p.icon(g::CLOCK, refresh, 14.0, ui.c.dim);
         } else {
             let (label, act) = if st.claude.linked() { (tr("Refresh AI limits"), Act::RefreshAi) } else { (tr("Refresh Antigravity"), Act::RefreshAntigravity) };
@@ -145,7 +151,7 @@ pub fn panel(ui: &mut Ui, mut a: Rect) {
     head.h = 24.0;
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
     ui.text(tr("AI limits"), head.cut_left(w), 15.0, 600, ui.c.text);
-    let what = if source.busy {
+    let what = if source.busy || st.claude_check == Check::Busy {
         tr("Refreshing…")
     } else if st.cfg.ai.count == Count::Left {
         tr("what is left")

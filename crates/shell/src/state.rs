@@ -404,6 +404,16 @@ pub enum Pill {
     Idle,
 }
 
+/// What came of the last press of Refresh for Claude Code.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Check {
+    #[default]
+    Idle,
+    Busy,
+    /// It found nothing newer.
+    Same,
+}
+
 pub struct State {
     pub editor: crate::editor::Editor,
     pub displays: Vec<crate::context::DisplayInfo>,
@@ -480,6 +490,7 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub claude: crate::install::Claude,
+    pub claude_check: Check,
     pub antigravity: crate::antigravity::Source,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -587,6 +598,7 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             claude: Default::default(),
+            claude_check: Default::default(),
             antigravity: Default::default(),
             found: Default::default(),
             github: vec![],

@@ -270,9 +270,18 @@ pub fn claude_report(plan: &Plan) -> String {
     serde_json::json!({"rate_limits": limits}).to_string()
 }
 
+/// Why there is no /usage reading to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gap {
+    #[default]
+    Missing,
+    Old,
+    OtherAccount,
+}
+
 /// Claude Code can cache /usage before its first API response. Only decode the account
 /// comparison and the usage record. Other settings and per-project data are skipped.
-pub fn claude_cache(json: &str, now: i64) -> Option<Plan> {
+pub fn claude_cache(json: &str, now: i64) -> Result<Plan, Gap> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Profile {
@@ -292,13 +301,19 @@ pub fn claude_cache(json: &str, now: i64) -> Option<Plan> {
         utilization: Value,
     }
 
-    let profile: Profile = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
+    let profile: Profile = serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|_| Gap::Missing)?;
     let cache = profile.cached_usage_utilization;
     let seen = cache.fetched_at_ms / 1000;
-    if cache.account_uuid.trim().is_empty() || cache.account_uuid != profile.oauth_account.account_uuid || seen <= 0 || !(0..3600).contains(&now.saturating_sub(seen)) {
-        return None;
+    if cache.account_uuid.trim().is_empty() || seen <= 0 {
+        return Err(Gap::Missing);
     }
-    claude_plan(&cache.utilization, "utilization", seen)
+    if cache.account_uuid != profile.oauth_account.account_uuid {
+        return Err(Gap::OtherAccount);
+    }
+    if !(0..3600).contains(&now.saturating_sub(seen)) {
+        return Err(Gap::Old);
+    }
+    claude_plan(&cache.utilization, "utilization", seen).ok_or(Gap::Missing)
 }
 
 /// The last limits recorded in a Codex session file (one JSON object per line).
@@ -477,11 +492,11 @@ mod tests {
         let p = claude_cache(data, at + 3599).unwrap();
         assert_eq!(p.seen, at);
         assert_eq!(p.windows, [win(17.5, at + 3600, 18000), win(0.0, at + 5 * DAY, 7 * DAY)]);
-        assert!(claude_cache(data, at + 3600).is_none());
-        assert!(claude_cache(data, at - 60).is_none());
-        assert!(claude_cache(&data.replacen("active", "other", 1), at).is_none());
-        assert!(claude_cache(&data.replace("active", ""), at).is_none());
-        assert!(claude_cache(&data.replace("oauthAccount", "removed"), at).is_none());
+        assert_eq!(claude_cache(data, at + 3600), Err(Gap::Old));
+        assert_eq!(claude_cache(data, at - 60), Err(Gap::Old));
+        assert_eq!(claude_cache(&data.replacen("active", "other", 1), at), Err(Gap::OtherAccount));
+        assert_eq!(claude_cache(&data.replace("active", ""), at), Err(Gap::Missing));
+        assert_eq!(claude_cache(&data.replace("oauthAccount", "removed"), at), Err(Gap::Missing));
         let inactive = data.replace(r#""2027-01-06T00:00:00Z""#, "null");
         assert_eq!(claude_cache(&inactive, at).unwrap().windows[1], win(0.0, 0, 7 * DAY));
         let partial = data.replace("17.5", "null").replace(r#""2027-01-06T00:00:00Z""#, "1799193600000");

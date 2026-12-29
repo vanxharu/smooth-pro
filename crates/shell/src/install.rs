@@ -3,7 +3,7 @@
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
-use smooth_core::usage::{self, Plan};
+use smooth_core::usage::{self, Gap, Plan};
 use smooth_core::APP;
 use smooth_platform::{apps, taskbar, util};
 use std::io::{Read, Write};
@@ -284,14 +284,14 @@ pub enum Claude {
     #[default]
     Disconnected,
     Repair,
-    Waiting,
+    Waiting(Gap),
     StatusLine(Plan),
     Cached(Plan),
 }
 
 impl Claude {
     pub fn linked(&self) -> bool {
-        matches!(self, Self::Waiting | Self::StatusLine(_) | Self::Cached(_))
+        matches!(self, Self::Waiting(_) | Self::StatusLine(_) | Self::Cached(_))
     }
 
     pub fn plan(&self) -> Option<&Plan> {
@@ -301,16 +301,18 @@ impl Claude {
         }
     }
 
-    fn from_reports(line: Option<Plan>, cached: Option<Plan>, now: i64) -> Self {
+    fn from_reports(line: Option<Plan>, cached: Result<Plan, Gap>, now: i64) -> Self {
+        // A reading that is dropped below was there, but its time has passed.
+        let gap = if line.is_some() { Gap::Old } else { cached.as_ref().err().copied().unwrap_or(Gap::Old) };
         let current = |mut p: Plan| {
             p.windows.retain(|w| w.resets_at > now || w.resets_at == 0 && now.saturating_sub(p.seen) < 3600);
             (!p.windows.is_empty() && p.seen <= now).then_some(p)
         };
         let line = line.and_then(current);
-        let cache = cached.and_then(current);
+        let cache = cached.ok().and_then(current);
         let prefer_cache = cache.as_ref().map(|p| p.seen) > line.as_ref().map(|p| p.seen);
         let (newest, other) = if prefer_cache { (cache, line) } else { (line, cache) };
-        let Some(mut plan) = newest else { return Self::Waiting };
+        let Some(mut plan) = newest else { return Self::Waiting(gap) };
         // Either source can report just one period. Keep the other period until its reset.
         for w in other.into_iter().flat_map(|p| p.windows) {
             if !plan.windows.iter().any(|n| n.length == w.length) {
@@ -347,7 +349,7 @@ pub fn claude_limits() -> Claude {
     }
     let line = status_report();
     let now = util::now();
-    let cached = std::fs::read_to_string(claude_profile()).ok().and_then(|s| usage::claude_cache(&s, now));
+    let cached = std::fs::read_to_string(claude_profile()).map_err(|_| Gap::Missing).and_then(|s| usage::claude_cache(&s, now));
     Claude::from_reports(line, cached, now)
 }
 /// Called only when the user asks for it.
@@ -461,9 +463,11 @@ mod tests {
     #[test]
     fn claude_chooses_the_newest_report_and_keeps_only_unexpired_periods() {
         let line = usage::claude(r#"{"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":500},"seven_day":{"used_percentage":6,"resets_at":800}}}"#, 90);
-        let cache = usage::claude(r#"{"rate_limits":{"seven_day":{"used_percentage":9,"resets_at":800}}}"#, 100);
-        assert_eq!(Claude::from_reports(None, None, 120), Claude::Waiting);
-        assert_eq!(Claude::from_reports(line.clone(), cache.clone(), 800), Claude::Waiting);
+        let cache = usage::claude(r#"{"rate_limits":{"seven_day":{"used_percentage":9,"resets_at":800}}}"#, 100).ok_or(Gap::Missing);
+        assert_eq!(Claude::from_reports(None, Err(Gap::Missing), 120), Claude::Waiting(Gap::Missing));
+        assert_eq!(Claude::from_reports(None, Err(Gap::OtherAccount), 120), Claude::Waiting(Gap::OtherAccount));
+        assert_eq!(Claude::from_reports(line.clone(), Err(Gap::Missing), 800), Claude::Waiting(Gap::Old));
+        assert_eq!(Claude::from_reports(line.clone(), cache.clone(), 800), Claude::Waiting(Gap::Old));
         assert_eq!(Claude::from_reports(line.clone(), cache.clone(), 500), Claude::Cached(cache.clone().unwrap()));
         let Claude::Cached(merged) = Claude::from_reports(line.clone(), cache.clone(), 120) else { panic!() };
         assert_eq!(merged.windows.iter().map(|w| w.used).collect::<Vec<_>>(), [20.0, 9.0]);
@@ -471,8 +475,8 @@ mod tests {
         fresh.seen = 100;
         assert_eq!(Claude::from_reports(Some(fresh.clone()), cache, 120), Claude::StatusLine(fresh));
         let no_reset = usage::claude(r#"{"rate_limits":{"five_hour":{"used_percentage":0,"resets_at":null}}}"#, 100);
-        assert!(Claude::from_reports(no_reset.clone(), None, 120).plan().is_some());
-        assert_eq!(Claude::from_reports(no_reset, None, 3700), Claude::Waiting);
+        assert!(Claude::from_reports(no_reset.clone(), Err(Gap::Missing), 120).plan().is_some());
+        assert_eq!(Claude::from_reports(no_reset, Err(Gap::Missing), 3700), Claude::Waiting(Gap::Old));
     }
 
     #[test]
